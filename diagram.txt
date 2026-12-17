@@ -112,7 +112,6 @@ classDiagram
         id BigAutoField
         
         language CharField
-        url URLField
         file FileField
         created_at DateTimeField
         updated_at DateTimeField
@@ -123,7 +122,6 @@ classDiagram
         id BigAutoField
         language CharField
         label CharField
-        subtitle_file FileField
         format CharField
         is_default BooleanField
         is_active BooleanField
@@ -159,6 +157,27 @@ classDiagram
         updated_at DateTimeField
     }
 
+    class Replic {
+        <<MyModel>>
+        id BigAutoField
+        text CharField
+        time_start TimeField
+        time_end TimeField
+        color CharField
+        font CharField
+        created_at DateTimeField
+        updated_at DateTimeField
+    }
+
+    class Character {
+        <<MyModel>>
+        id BigAutoField
+        name CharField
+        photo ImageField
+        created_at DateTimeField
+        updated_at DateTimeField
+    }
+
     %% Наследование от абстрактной модели
     Film --|> MyModel : abstract inheritance
     Trailer --|> MyModel : abstract inheritance
@@ -166,13 +185,22 @@ classDiagram
     Person --|> MyModel : abstract inheritance
     Country --|> MyModel : abstract inheritance
     Genre --|> MyModel : abstract inheritance
+    Replic --|> MyModel : abstract inheritance
+    Character --|> MyModel : abstract inheritance
 
     %% Связи Film
     Film "1" *-- "*" Country : country（film）
     Film "*" *-- "*" Genre : genres（film）
     Film "*" *-- "1" Person : director（directed_films）
     Film "*" *-- "*" Person : people（film）
+    Film "*" *-- "*" Character : characters
 
     %% Связи трейлеров и субтитров
     Film "1" *-- "*" Trailer : trailers
     Trailer "1" *-- "*" TrailerSubtitle : subtitles
+    Replic "*" *-- "1" TrailerSubtitle : replics
+    Replic "*" *-- "1" Person : voice_actor
+
+    %% Связи Characterактёра
+    Character "*" *-- "*" Person : actors
+    Character "1" *-- "*" Replic : character of replic
