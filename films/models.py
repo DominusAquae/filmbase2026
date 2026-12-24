@@ -1,6 +1,8 @@
 from django.db import models
 from django.core.exceptions import ValidationError
 from django.core.validators import MinValueValidator, RegexValidator
+import html
+from django.db.models import Q
 import datetime
 
 
@@ -222,6 +224,13 @@ class TrailerSubtitle(MyModel):
         ordering = ["trailer", "-is_default", "language"]
         verbose_name = "Дорожка субтитров"
         verbose_name_plural = "Дорожки субтитров"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["trailer", "language"],
+                condition=Q(is_default=True),
+                name="uniq_default_subtitle_per_trailer_language",
+            ),
+        ]
 
     def save(self, *args, **kwargs):
         # Если эта дорожка стала «по умолчанию»,
@@ -258,6 +267,9 @@ class TrailerSubtitle(MyModel):
             end = self._format_time(replica.time_end, ",")
             lines.append(str(index))
             lines.append(f"{start} --> {end}")
+            # Если указан персонаж — выводим его имя отдельной строкой
+            if replica.character:
+                lines.append(replica.character.name)
             lines.append(replica.text)
             lines.append("")
         return "\n".join(lines)
@@ -285,13 +297,15 @@ class TrailerSubtitle(MyModel):
     def to_vtt(self):
         """
         Сгенерировать содержимое .vtt (WebVTT) из реплик
-        с учётом color и font у каждой реплики.
+        с учётом color, font и имени персонажа.
         """
         replicas = list(self.replicas.all().order_by("time_start"))
         lines = ["WEBVTT", ""]
 
-        # 1. Собираем CSS-правила ::cue для цветов и шрифтов
-        styles = []
+        # 1. Собираем CSS-правила ::cue
+        styles = [
+            "::cue(.voice) { color: #AAAAAA; font-style: italic; }",
+        ]
         seen = set()
         for replica in replicas:
             if replica.color:
@@ -307,10 +321,9 @@ class TrailerSubtitle(MyModel):
                         f"::cue(.{cls}) {{ font-family: {self._font_css(replica.font)}; }}"
                     )
 
-        if styles:
-            lines.append("STYLE")
-            lines.extend(styles)
-            lines.append("")
+        lines.append("STYLE")
+        lines.extend(styles)
+        lines.append("")
 
         # 2. Сами реплики
         for replica in replicas:
@@ -318,7 +331,12 @@ class TrailerSubtitle(MyModel):
             end = self._format_time(replica.time_end, ".")
             lines.append(f"{start} --> {end}")
 
-            text = replica.text
+            # Имя персонажа — отдельной строкой, если указан
+            if replica.character:
+                name = html.escape(replica.character.name, quote=False)
+                lines.append(f"<c.voice>{name}</c>")
+
+            text = html.escape(replica.text, quote=False)
             classes = []
             if replica.color:
                 classes.append(self._color_class(replica.color))
@@ -331,7 +349,6 @@ class TrailerSubtitle(MyModel):
             lines.append("")
 
         return "\n".join(lines)
-
 
 class Replica(MyModel):
     """

@@ -263,6 +263,7 @@ def trailer_subtitle_file(request, subtitle_id):
     даже если у дорожки в БД указан формат srt.
     При желании можно скачать SRT: ?download=srt
     """
+    
     subtitle = get_object_or_404(
         TrailerSubtitle,
         pk=subtitle_id,
@@ -282,4 +283,9 @@ def trailer_subtitle_file(request, subtitle_id):
     response["Content-Disposition"] = (
         f'inline; filename="subtitle_{subtitle.pk}.{ext}"'
     )
+    response = HttpResponse(content, content_type=content_type)
+    response["Content-Disposition"] = (
+        f'inline; filename="subtitle_{subtitle.pk}.{ext}"'
+    )
+    response["Cache-Control"] = "no-cache"
     return response
