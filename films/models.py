@@ -4,7 +4,9 @@ from django.core.validators import MinValueValidator, RegexValidator
 import html
 from django.db.models import Q
 import datetime
-
+from django.core.validators import (
+    MinValueValidator, RegexValidator, FileExtensionValidator,
+)
 
 # Любой HEX-цвет: #RGB (3 символа) или #RRGGBB (6 символов)
 HEX_COLOR_VALIDATOR = RegexValidator(
@@ -23,6 +25,17 @@ FONT_CHOICES = [
     ("monospace", "Моноширинный (monospace)"),
     ("cursive", "Рукописный (cursive)"),
 ]
+
+LANGUAGE_CODE_VALIDATOR = RegexValidator(
+    regex=r"^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,4})?$",
+    message="Укажите код языка (ru, en, ru-RU). Название — в поле «Название дорожки».",
+)
+
+VIDEO_FILE_VALIDATOR = FileExtensionValidator(
+    allowed_extensions=["mp4", "webm", "ogv"],
+    message="Видеофайл должен быть в формате: %(allowed_extensions)s.",
+)
+
 
 class MyModel(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
@@ -125,17 +138,24 @@ class Trailer(MyModel):
     """
     Трейлер фильма.
     У одного фильма может быть много трейлеров (разные языки, версии).
-    """
+    """    
     film = models.ForeignKey(
         Film,
-        on_delete=models.CASCADE,          # удалили фильм -> удалятся его трейлеры
-        related_name="trailers",           # film.trailers.all()
+        on_delete=models.PROTECT,   # фильм с трейлерами удалить нельзя
+        related_name="trailers",
         verbose_name="Фильм",
     )
-    language = models.CharField("Язык", max_length=50)
+    language = models.CharField(
+        "Язык (код)",
+        max_length=50,
+        validators=[LANGUAGE_CODE_VALIDATOR],
+        help_text="Код языка: ru, en, ru-RU.",
+    )
     file = models.FileField(
         "Видеофайл",
-        upload_to="trailers/",             # файлы попадут в MEDIA_ROOT/trailers/
+        upload_to="trailers/",
+        validators=[VIDEO_FILE_VALIDATOR],
+        help_text="Форматы: mp4, webm, ogv.",
     )
 
     class Meta:
@@ -146,6 +166,20 @@ class Trailer(MyModel):
     def __str__(self):
         return f"{self.film.name} — трейлер ({self.language})"
 
+    def clean(self):
+        super().clean()
+        if not self.pk or not self.film_id:
+            return
+        bad = (
+            Replica.objects
+            .filter(subtitle__trailer=self, character__isnull=False)
+            .exclude(character__film_id=self.film_id)
+        )
+        if bad.exists():
+            raise ValidationError({
+                "film": "Нельзя перенести трейлер в другой фильм: "
+                        "в его субтитрах есть реплики персонажей из прежнего фильма."
+            })
 
 class Character(MyModel):
     """
@@ -191,6 +225,21 @@ class Character(MyModel):
     def __str__(self):
         return f"{self.name} ({self.film.name})"
 
+    def clean(self):
+        super().clean()
+        if not self.pk or not self.film_id:
+            return
+        bad = (
+            Replica.objects
+            .filter(character=self)
+            .exclude(subtitle__trailer__film_id=self.film_id)
+        )
+        if bad.exists():
+            raise ValidationError({
+                "film": "Нельзя перенести персонажа в другой фильм: "
+                        "он используется в репликах трейлеров прежнего фильма."
+            })
+
 
 class TrailerSubtitle(MyModel):
     """
@@ -209,7 +258,12 @@ class TrailerSubtitle(MyModel):
         related_name="subtitles",
         verbose_name="Трейлер",
     )
-    language = models.CharField("Язык", max_length=50)
+    language = models.CharField(
+        "Язык (код)",
+        max_length=50,
+        validators=[LANGUAGE_CODE_VALIDATOR],
+        help_text="Код языка: ru, en, ru-RU.",
+    )
     label = models.CharField("Название дорожки", max_length=200, blank=True)
     format = models.CharField(
         "Формат",
@@ -245,6 +299,26 @@ class TrailerSubtitle(MyModel):
 
     def __str__(self):
         return f"{self.trailer} — {self.label or self.language} ({self.format})"
+
+    def clean(self):
+        super().clean()
+
+        if self.is_default and not self.is_active:
+            raise ValidationError({
+                "is_default": "Дорожка по умолчанию должна быть активна."
+            })
+
+        if self.pk and self.trailer_id:
+            bad = (
+                Replica.objects
+                .filter(subtitle=self, character__isnull=False)
+                .exclude(character__film_id=self.trailer.film_id)
+            )
+            if bad.exists():
+                raise ValidationError({
+                    "trailer": "Нельзя привязать дорожку к трейлеру другого фильма: "
+                               "в репликах есть персонажи прежнего фильма."
+                })
 
     def _format_time(self, value, separator=","):
         """
@@ -407,31 +481,46 @@ class Replica(MyModel):
         return c.upper()
 
     def clean(self):
-        """
-        Валидация на уровне модели.
-        Вызывается в админке/формах через full_clean().
-        """
         super().clean()
 
-        # 1. Конец реплики позже начала
+        # 1. Время окончания позже начала
         if self.time_start and self.time_end and self.time_start >= self.time_end:
             raise ValidationError({
                 "time_end": "Время окончания должно быть позже времени начала."
             })
 
-        # 2. Персонаж должен быть из того же фильма, что и трейлер
+        # 2. Персонаж из того же фильма, что и трейлер
         if self.character and self.subtitle and self.subtitle.trailer:
             if self.character.film_id != self.subtitle.trailer.film_id:
                 raise ValidationError({
                     "character": "Персонаж должен относиться к тому же фильму, что и трейлер."
                 })
 
-        # 3. Нормализуем цвет (#abc -> #AABBCC)
+        # 3. Нормализация цвета (#abc -> #AABBCC)
         if self.color:
             self.color = self._normalize_hex(self.color)
 
-    def __str__(self):
-        return f"[{self.time_start}–{self.time_end}] {self.text[:50]}"
+        # 4. Текст не пустой и не из пробелов
+        if self.text is not None and not self.text.strip():
+            raise ValidationError({
+                "text": "Текст реплики не может быть пустым."
+            })
 
-    def __str__(self):
-        return f"[{self.time_start}–{self.time_end}] {self.text[:50]}"
+        # 5. Пересечение по времени с другими репликами этой дорожки
+        if self.subtitle_id and self.time_start and self.time_end:
+            qs = Replica.objects.filter(subtitle_id=self.subtitle_id)
+            if self.pk:
+                qs = qs.exclude(pk=self.pk)
+            conflict = (
+                qs.filter(
+                    time_start__lt=self.time_end,
+                    time_end__gt=self.time_start,
+                )
+                .order_by("time_start")
+                .first()
+            )
+            if conflict:
+                raise ValidationError({
+                    "time_start": f"Пересекается по времени с репликой #{conflict.pk} "
+                                  f"({conflict.time_start}–{conflict.time_end})."
+                })

@@ -3,6 +3,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.contrib.auth.decorators import user_passes_test
 from django.contrib import messages
 from django.http import HttpResponse
+from django.db.models import ProtectedError
 
 from .models import (
     Country, Film, Genre, Person,
@@ -177,12 +178,17 @@ def film_update(request, id):
 def film_delete(request, id):
     film = get_object_or_404(Film, id=id)
     if request.method == 'POST':
-        film.delete()
+        try:
+            film.delete()
+        except ProtectedError:
+            messages.error(
+                request,
+                "Нельзя удалить фильм: сначала удалите его трейлеры."
+            )
+            return redirect('films:film_detail', id=film.id)
         messages.success(request, 'Фильм удалён')
         return redirect('films:film_list')
-    return render(request, 'films/film/delete.html',
-                  {'film': film})
-
+    return render(request, 'films/film/delete.html', {'film': film})
 
 def person_list(request):
     people = Person.objects.all()
