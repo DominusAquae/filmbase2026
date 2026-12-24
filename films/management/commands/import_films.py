@@ -4,7 +4,7 @@ import os
 from urllib.request import urlopen
 from urllib.error import HTTPError
 from django.core.files import File
-from django.core.files.temp import NamedTemporaryFile
+from tempfile import NamedTemporaryFile
 from films.models import Country, Genre, Person, Film
 from .get_films import Command as GetCommand
 
