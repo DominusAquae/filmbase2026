@@ -12,8 +12,15 @@ from .models import (
 class TrailerInline(admin.TabularInline):
     """Трейлеры на странице фильма."""
     model = Trailer
-    extra = 0                 # не показывать пустые формы заранее
-    show_change_link = True   # ссылка «перейти к трейлеру» (там субтитры)
+    extra = 0
+    show_change_link = True
+    fields = ("language", "file")
+
+    def formfield_for_dbfield(self, db_field, request, **kwargs):
+        formfield = super().formfield_for_dbfield(db_field, request, **kwargs)
+        if db_field.name == "language":
+            formfield.widget.attrs["style"] = "width: 8em;"
+        return formfield
 
 
 class CharacterInline(admin.TabularInline):
@@ -21,13 +28,29 @@ class CharacterInline(admin.TabularInline):
     model = Character
     extra = 0
     fields = ("name", "actor", "voice_actor", "photo")
+    autocomplete_fields = ("actor", "voice_actor")
+
+    def formfield_for_dbfield(self, db_field, request, **kwargs):
+        formfield = super().formfield_for_dbfield(db_field, request, **kwargs)
+        if db_field.name == "name":
+            formfield.widget.attrs["style"] = "width: 12em;"
+        return formfield
 
 
 class TrailerSubtitleInline(admin.TabularInline):
     """Дорожки субтитров на странице трейлера."""
     model = TrailerSubtitle
     extra = 0
-    show_change_link = True   # ссылка «перейти к дорожке» (там реплики)
+    show_change_link = True
+    fields = ("language", "label", "format", "is_default", "is_active")
+
+    def formfield_for_dbfield(self, db_field, request, **kwargs):
+        formfield = super().formfield_for_dbfield(db_field, request, **kwargs)
+        if db_field.name == "language":
+            formfield.widget.attrs["style"] = "width: 6em;"
+        elif db_field.name == "label":
+            formfield.widget.attrs["style"] = "width: 10em;"
+        return formfield
 
 
 class ReplicaInline(admin.TabularInline):
@@ -35,7 +58,17 @@ class ReplicaInline(admin.TabularInline):
     model = Replica
     extra = 0
     fields = ("time_start", "time_end", "text", "character", "color", "font")
+    autocomplete_fields = ("character",)
 
+    def formfield_for_dbfield(self, db_field, request, **kwargs):
+        formfield = super().formfield_for_dbfield(db_field, request, **kwargs)
+        if db_field.name in ("time_start", "time_end"):
+            formfield.widget.attrs["style"] = "width: 6.5em;"
+        elif db_field.name == "text":
+            formfield.widget.attrs["style"] = "width: 18em;"
+        elif db_field.name in ("color", "font"):
+            formfield.widget.attrs["style"] = "width: 6em;"
+        return formfield
 
 # ---------- Админки ----------
 

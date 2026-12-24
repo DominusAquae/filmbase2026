@@ -99,6 +99,36 @@
               {% endif %}
             {% endwith %}
           </dl>
+                    {% with trailers=film.trailers.all %}
+            {% if trailers %}
+              <hr>
+              <h3 class="mt-4 mb-3">Трейлеры</h3>
+
+              {% for trailer in trailers %}
+                <div class="mb-4">
+                  <h5 class="mb-2">Язык: {{ trailer.language }}</h5>
+
+                  <video controls width="100%" preload="metadata">
+                    <source src="{{ trailer.file.url }}" type="video/mp4">
+
+                    {% for subtitle in trailer.subtitles.all %}
+                      {% if subtitle.is_active %}
+                        <track
+                          kind="subtitles"
+                          src="{% url 'films:trailer_subtitle_file' subtitle.id %}"
+                          srclang="{{ subtitle.language|lower }}"
+                          label="{{ subtitle.label|default:subtitle.language }}"
+                          {% if subtitle.is_default %}default{% endif %}
+                        >
+                      {% endif %}
+                    {% endfor %}
+
+                    Ваш браузер не поддерживает воспроизведение видео.
+                  </video>
+                </div>
+              {% endfor %}
+            {% endif %}
+          {% endwith %}
         </div>
       </div>
     </div>

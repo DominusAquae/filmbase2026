@@ -1,8 +1,26 @@
 from django.db import models
 from django.core.exceptions import ValidationError
-from django.core.validators import MinValueValidator
+from django.core.validators import MinValueValidator, RegexValidator
 import datetime
 
+
+# Любой HEX-цвет: #RGB (3 символа) или #RRGGBB (6 символов)
+HEX_COLOR_VALIDATOR = RegexValidator(
+    regex=r"^#([0-9A-Fa-f]{3}|[0-9A-Fa-f]{6})$",
+    message="Цвет должен быть в формате #RGB или #RRGGBB (например, #FF0000).",
+)
+
+# Список шрифтов.
+# По умолчанию — только системные (generic) семейства, они работают всегда.
+# Если подключите веб-шрифт на сайте (через @font-face в base.html),
+# просто добавьте сюда пару ("ИмяШрифта", "Отображаемое имя").
+FONT_CHOICES = [
+    ("", "По умолчанию"),
+    ("sans-serif", "Без засечек (sans-serif)"),
+    ("serif", "С засечками (serif)"),
+    ("monospace", "Моноширинный (monospace)"),
+    ("cursive", "Рукописный (cursive)"),
+]
 
 class MyModel(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
@@ -186,7 +204,7 @@ class TrailerSubtitle(MyModel):
     trailer = models.ForeignKey(
         Trailer,
         on_delete=models.CASCADE,
-        related_name="subtitles",          # trailer.subtitles.all()
+        related_name="subtitles",
         verbose_name="Трейлер",
     )
     language = models.CharField("Язык", max_length=50)
@@ -205,8 +223,114 @@ class TrailerSubtitle(MyModel):
         verbose_name = "Дорожка субтитров"
         verbose_name_plural = "Дорожки субтитров"
 
+    def save(self, *args, **kwargs):
+        # Если эта дорожка стала «по умолчанию»,
+        # снимаем флаг у остальных дорожек этого же трейлера и языка.
+        if self.is_default:
+            TrailerSubtitle.objects.filter(
+                trailer=self.trailer,
+                language=self.language,
+                is_default=True,
+            ).exclude(pk=self.pk).update(is_default=False)
+        super().save(*args, **kwargs)
+
     def __str__(self):
         return f"{self.trailer} — {self.label or self.language} ({self.format})"
+
+    def _format_time(self, value, separator=","):
+        """
+        Превращает datetime.time в строку таймкода.
+        SRT использует запятую: 00:01:23,450
+        WebVTT использует точку: 00:01:23.450
+        """
+        milliseconds = value.microsecond // 1000
+        return (
+            f"{value.hour:02d}:{value.minute:02d}:{value.second:02d}"
+            f"{separator}{milliseconds:03d}"
+        )
+
+    def to_srt(self):
+        """Сгенерировать содержимое файла .srt из реплик."""
+        lines = []
+        replicas = self.replicas.all().order_by("time_start")
+        for index, replica in enumerate(replicas, start=1):
+            start = self._format_time(replica.time_start, ",")
+            end = self._format_time(replica.time_end, ",")
+            lines.append(str(index))
+            lines.append(f"{start} --> {end}")
+            lines.append(replica.text)
+            lines.append("")
+        return "\n".join(lines)
+
+    @staticmethod
+    def _color_class(color):
+        """CSS-класс для цвета: #FF0000 -> c_FF0000"""
+        return "c_" + color.lstrip("#").upper()
+
+    @staticmethod
+    def _font_class(font):
+        """Безопасный CSS-класс для шрифта."""
+        import re
+        safe = re.sub(r"[^A-Za-z0-9_-]", "_", font)
+        return "f_" + safe
+
+    @staticmethod
+    def _font_css(font):
+        """CSS-значение font-family."""
+        generic = {"sans-serif", "serif", "monospace", "cursive", "fantasy"}
+        if font in generic:
+            return font
+        return f"'{font}', sans-serif"
+
+    def to_vtt(self):
+        """
+        Сгенерировать содержимое .vtt (WebVTT) из реплик
+        с учётом color и font у каждой реплики.
+        """
+        replicas = list(self.replicas.all().order_by("time_start"))
+        lines = ["WEBVTT", ""]
+
+        # 1. Собираем CSS-правила ::cue для цветов и шрифтов
+        styles = []
+        seen = set()
+        for replica in replicas:
+            if replica.color:
+                cls = self._color_class(replica.color)
+                if cls not in seen:
+                    seen.add(cls)
+                    styles.append(f"::cue(.{cls}) {{ color: {replica.color}; }}")
+            if replica.font:
+                cls = self._font_class(replica.font)
+                if cls not in seen:
+                    seen.add(cls)
+                    styles.append(
+                        f"::cue(.{cls}) {{ font-family: {self._font_css(replica.font)}; }}"
+                    )
+
+        if styles:
+            lines.append("STYLE")
+            lines.extend(styles)
+            lines.append("")
+
+        # 2. Сами реплики
+        for replica in replicas:
+            start = self._format_time(replica.time_start, ".")
+            end = self._format_time(replica.time_end, ".")
+            lines.append(f"{start} --> {end}")
+
+            text = replica.text
+            classes = []
+            if replica.color:
+                classes.append(self._color_class(replica.color))
+            if replica.font:
+                classes.append(self._font_class(replica.font))
+            if classes:
+                text = f"<c.{'.'.join(classes)}>{text}</c>"
+
+            lines.append(text)
+            lines.append("")
+
+        return "\n".join(lines)
 
 
 class Replica(MyModel):
@@ -216,39 +340,81 @@ class Replica(MyModel):
     subtitle = models.ForeignKey(
         TrailerSubtitle,
         on_delete=models.CASCADE,
-        related_name="replicas",           # subtitle.replicas.all()
+        related_name="replicas",
         verbose_name="Дорожка субтитров",
     )
     character = models.ForeignKey(
         Character,
-        on_delete=models.SET_NULL,         # удалили персонажа -> реплика остаётся
+        on_delete=models.SET_NULL,
         null=True,
         blank=True,
-        related_name="replicas",           # character.replicas.all()
+        related_name="replicas",
         verbose_name="Персонаж",
     )
     text = models.CharField("Текст реплики", max_length=1000)
     time_start = models.TimeField("Время начала")
     time_end = models.TimeField("Время окончания")
-    color = models.CharField("Цвет", max_length=32, blank=True, null=True)
-    font = models.CharField("Шрифт", max_length=100, blank=True, null=True)
+
+    # Цвет: любой HEX (#RGB или #RRGGBB), проверяется валидатором
+    color = models.CharField(
+        "Цвет",
+        max_length=7,
+        blank=True,
+        default="",
+        validators=[HEX_COLOR_VALIDATOR],
+        help_text="HEX-цвет, например #FF0000. Пусто — по умолчанию.",
+    )
+
+    # Шрифт: только из списка разрешённых
+    font = models.CharField(
+        "Шрифт",
+        max_length=50,
+        choices=FONT_CHOICES,
+        blank=True,
+        default="",
+    )
 
     class Meta:
         ordering = ["subtitle", "time_start"]
         verbose_name = "Реплика"
         verbose_name_plural = "Реплики"
 
+    @staticmethod
+    def _normalize_hex(color):
+        """#abc -> #AABBCC, чтобы классы не дублировались."""
+        if not color:
+            return ""
+        c = color.strip()
+        if len(c) == 4:  # #RGB -> #RRGGBB
+            c = "#" + "".join(ch * 2 for ch in c[1:])
+        return c.upper()
+
     def clean(self):
         """
-        Валидация на уровне модели:
-        конец реплики должен быть позже начала.
+        Валидация на уровне модели.
         Вызывается в админке/формах через full_clean().
         """
         super().clean()
+
+        # 1. Конец реплики позже начала
         if self.time_start and self.time_end and self.time_start >= self.time_end:
             raise ValidationError({
                 "time_end": "Время окончания должно быть позже времени начала."
             })
+
+        # 2. Персонаж должен быть из того же фильма, что и трейлер
+        if self.character and self.subtitle and self.subtitle.trailer:
+            if self.character.film_id != self.subtitle.trailer.film_id:
+                raise ValidationError({
+                    "character": "Персонаж должен относиться к тому же фильму, что и трейлер."
+                })
+
+        # 3. Нормализуем цвет (#abc -> #AABBCC)
+        if self.color:
+            self.color = self._normalize_hex(self.color)
+
+    def __str__(self):
+        return f"[{self.time_start}–{self.time_end}] {self.text[:50]}"
 
     def __str__(self):
         return f"[{self.time_start}–{self.time_end}] {self.text[:50]}"

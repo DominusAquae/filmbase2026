@@ -1,11 +1,15 @@
 from dal import autocomplete
 from django.shortcuts import get_object_or_404, redirect, render
 from django.contrib.auth.decorators import user_passes_test
-from .models import Country, Film, Genre, Person
+from django.contrib import messages
+from django.http import HttpResponse
+
+from .models import (
+    Country, Film, Genre, Person,
+    TrailerSubtitle,
+)
 from .forms import CountryForm, GenreForm, FilmForm, PersonForm
 from .helpers import paginate
-from django.contrib import messages
-
 
 def check_admin(user):
     return user.is_superuser
@@ -131,10 +135,14 @@ def film_list(request):
 
 def film_detail(request, id):
     queryset = Film.objects.select_related(
-        'country', 'director').prefetch_related("genres", "people")
+        'country', 'director'
+    ).prefetch_related(
+        "genres", "people",
+        "characters",
+        "trailers__subtitles",   # заранее подгружаем трейлеры и их дорожки
+    )
     film = get_object_or_404(queryset, id=id)
-    return render(request, 'films/film/detail.html',
-                  {'film': film})
+    return render(request, 'films/film/detail.html', {'film': film})
 
 
 @user_passes_test(check_admin)
@@ -247,3 +255,31 @@ class CountryAutocomplete(autocomplete.AlightQuerySetView):
         if self.q:
             countries = countries.filter(name__istartswith=self.q)
         return countries
+
+def trailer_subtitle_file(request, subtitle_id):
+    """
+    Отдаёт субтитры для HTML5-плеера.
+    По умолчанию всегда генерируем WebVTT (его требует тег <track>),
+    даже если у дорожки в БД указан формат srt.
+    При желании можно скачать SRT: ?download=srt
+    """
+    subtitle = get_object_or_404(
+        TrailerSubtitle,
+        pk=subtitle_id,
+        is_active=True,
+    )
+
+    if request.GET.get("download") == "srt":
+        content = subtitle.to_srt()
+        content_type = "text/plain; charset=utf-8"
+        ext = "srt"
+    else:
+        content = subtitle.to_vtt()
+        content_type = "text/vtt; charset=utf-8"
+        ext = "vtt"
+
+    response = HttpResponse(content, content_type=content_type)
+    response["Content-Disposition"] = (
+        f'inline; filename="subtitle_{subtitle.pk}.{ext}"'
+    )
+    return response
