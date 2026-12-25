@@ -1,12 +1,15 @@
-from django.db import models
-from django.core.exceptions import ValidationError
-from django.core.validators import MinValueValidator, RegexValidator
-import html
-from django.db.models import Q
 import datetime
+import html
+import re
+
+from django.core.exceptions import ValidationError
 from django.core.validators import (
-    MinValueValidator, RegexValidator, FileExtensionValidator,
+    MinValueValidator,
+    RegexValidator,
+    FileExtensionValidator,
 )
+from django.db import models
+from django.db.models import Q
 
 # Любой HEX-цвет: #RGB (3 символа) или #RRGGBB (6 символов)
 HEX_COLOR_VALIDATOR = RegexValidator(
@@ -227,18 +230,34 @@ class Character(MyModel):
 
     def clean(self):
         super().clean()
-        if not self.pk or not self.film_id:
-            return
-        bad = (
-            Replica.objects
-            .filter(character=self)
-            .exclude(subtitle__trailer__film_id=self.film_id)
-        )
-        if bad.exists():
-            raise ValidationError({
-                "film": "Нельзя перенести персонажа в другой фильм: "
-                        "он используется в репликах трейлеров прежнего фильма."
-            })
+
+        # 1. Актёр и актёр озвучки должны быть в списке «Актеры» этого фильма
+        if self.film_id:
+            allowed_ids = set(self.film.people.values_list("id", flat=True))
+            # Учитываем актёров, выбранных в форме фильма в этом же POST
+            allowed_ids |= set(getattr(self, "_extra_allowed_people_ids", set()))
+
+            if self.actor_id and self.actor_id not in allowed_ids:
+                raise ValidationError({
+                    "actor": "Можно выбрать только актёра из поля «Актеры» этого фильма."
+                })
+            if self.voice_actor_id and self.voice_actor_id not in allowed_ids:
+                raise ValidationError({
+                    "voice_actor": "Можно выбрать только актёра озвучки из поля «Актеры» этого фильма."
+                })
+
+        # 2. Нельзя переносить персонажа в другой фильм, если у него есть реплики
+        if self.pk and self.film_id:
+            bad = (
+                Replica.objects
+                .filter(character=self)
+                .exclude(subtitle__trailer__film_id=self.film_id)
+            )
+            if bad.exists():
+                raise ValidationError({
+                    "film": "Нельзя перенести персонажа в другой фильм: "
+                            "он используется в репликах трейлеров прежнего фильма."
+                })
 
 
 class TrailerSubtitle(MyModel):
@@ -335,7 +354,7 @@ class TrailerSubtitle(MyModel):
     def to_srt(self):
         """Сгенерировать содержимое файла .srt из реплик."""
         lines = []
-        replicas = self.replicas.all().order_by("time_start")
+        replicas = self.replicas.select_related("character").order_by("time_start")
         for index, replica in enumerate(replicas, start=1):
             start = self._format_time(replica.time_start, ",")
             end = self._format_time(replica.time_end, ",")
@@ -373,7 +392,9 @@ class TrailerSubtitle(MyModel):
         Сгенерировать содержимое .vtt (WebVTT) из реплик
         с учётом color, font и имени персонажа.
         """
-        replicas = list(self.replicas.all().order_by("time_start"))
+        replicas = list(
+            self.replicas.select_related("character").order_by("time_start")
+        )
         lines = ["WEBVTT", ""]
 
         # 1. Собираем CSS-правила ::cue
@@ -507,7 +528,12 @@ class Replica(MyModel):
             })
 
         # 5. Пересечение по времени с другими репликами этой дорожки
-        if self.subtitle_id and self.time_start and self.time_end:
+        if (
+            self.subtitle_id
+            and self.time_start
+            and self.time_end
+            and not getattr(self, "_skip_overlap_check", False)
+        ):
             qs = Replica.objects.filter(subtitle_id=self.subtitle_id)
             if self.pk:
                 qs = qs.exclude(pk=self.pk)
