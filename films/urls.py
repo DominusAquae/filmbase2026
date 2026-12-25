@@ -43,5 +43,7 @@ urlpatterns = [
         "trailers/subtitles/<int:subtitle_id>/file/",
         views.trailer_subtitle_file,
         name="trailer_subtitle_file",
-    ),
+     ),
+     path('trailers/<int:id>/update/', views.trailer_update, name='trailer_update'),
+     path('subtitles/<int:id>/update/', views.subtitle_update, name='subtitle_update'),
 ]

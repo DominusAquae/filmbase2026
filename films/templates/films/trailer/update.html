@@ -1,0 +1,100 @@
+{% extends 'base.html' %}
+{% load django_bootstrap5 %}
+
+{% block breadcrumb %}
+  <nav>
+    <ol class="breadcrumb">
+      <li class="breadcrumb-item">
+        <a href="{% url 'films:film_list' %}">Фильмы</a>
+      </li>
+      <li class="breadcrumb-item">
+        <a href="{% url 'films:film_detail' film.id %}">{{ film.name }}</a>
+      </li>
+      <li class="breadcrumb-item">
+        <a href="{% url 'films:film_update' film.id %}">Редактирование фильма</a>
+      </li>
+      <li class="breadcrumb-item active">Трейлер ({{ trailer.language }})</li>
+    </ol>
+  </nav>
+{% endblock %}
+
+{% block content %}
+  <h1>Трейлер фильма «{{ film.name }}»</h1>
+
+  <form method="post" enctype="multipart/form-data">
+    {% csrf_token %}
+    {% bootstrap_form form %}
+
+    <hr>
+    <h3>Дорожки субтитров</h3>
+    {{ subtitle_formset.management_form }}
+
+    {% if subtitle_formset.non_form_errors %}
+      <div class="alert alert-danger">
+        {{ subtitle_formset.non_form_errors }}
+      </div>
+    {% endif %}
+
+    {% for f in subtitle_formset %}
+      <div class="card mb-3">
+        <div class="card-body">
+          {% for hidden in f.hidden_fields %}{{ hidden }}{% endfor %}
+
+          <div class="row g-2 align-items-end">
+            <div class="col-6 col-md-2">
+              <label class="form-label small mb-1">Язык (код)</label>
+              {{ f.language }}
+            </div>
+            <div class="col-6 col-md-3">
+              <label class="form-label small mb-1">Название</label>
+              {{ f.label }}
+            </div>
+            <div class="col-6 col-md-2">
+              <label class="form-label small mb-1">Формат</label>
+              {{ f.format }}
+            </div>
+            <div class="col-4 col-md-1">
+              <div class="form-check mb-2">
+                {{ f.is_default }}
+                <label class="form-check-label small">По умолч.</label>
+              </div>
+            </div>
+            <div class="col-4 col-md-1">
+              <div class="form-check mb-2">
+                {{ f.is_active }}
+                <label class="form-check-label small">Активна</label>
+              </div>
+            </div>
+            <div class="col-4 col-md-1">
+              <div class="form-check mb-2">
+                {{ f.DELETE }}
+                <label class="form-check-label small text-danger">Удал.</label>
+              </div>
+            </div>
+            <div class="col-12 col-md-2 text-md-end">
+              {% if f.instance.pk %}
+                <a href="{% url 'films:subtitle_update' f.instance.pk %}"
+                   class="btn btn-sm btn-outline-primary w-100">
+                  Реплики
+                </a>
+              {% else %}
+                <span class="text-muted small">сохраните дорожку</span>
+              {% endif %}
+            </div>
+          </div>
+
+          {% if f.errors %}
+            <div class="text-danger small mt-2">
+              {{ f.errors }}
+            </div>
+          {% endif %}
+        </div>
+      </div>
+    {% endfor %}
+
+    <button type="submit" class="btn btn-primary">Сохранить трейлер</button>
+    <a href="{% url 'films:film_update' film.id %}" class="btn btn-secondary">
+      Назад к фильму
+    </a>
+  </form>
+{% endblock %}

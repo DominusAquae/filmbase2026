@@ -234,7 +234,7 @@ class Character(MyModel):
         # 1. Актёр и актёр озвучки должны быть в списке «Актеры» этого фильма
         if self.film_id:
             allowed_ids = set(self.film.people.values_list("id", flat=True))
-            # Учитываем актёров, выбранных в форме фильма в этом же POST
+            # Учитываем актёров, выбранных в этой же форме (POST)
             allowed_ids |= set(getattr(self, "_extra_allowed_people_ids", set()))
 
             if self.actor_id and self.actor_id not in allowed_ids:
@@ -258,7 +258,7 @@ class Character(MyModel):
                     "film": "Нельзя перенести персонажа в другой фильм: "
                             "он используется в репликах трейлеров прежнего фильма."
                 })
-
+                    
 
 class TrailerSubtitle(MyModel):
     """

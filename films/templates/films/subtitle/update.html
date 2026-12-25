@@ -1,0 +1,95 @@
+{% extends 'base.html' %}
+{% load django_bootstrap5 %}
+
+{% block breadcrumb %}
+  <nav>
+    <ol class="breadcrumb">
+      <li class="breadcrumb-item">
+        <a href="{% url 'films:film_list' %}">Фильмы</a>
+      </li>
+      <li class="breadcrumb-item">
+        <a href="{% url 'films:film_detail' film.id %}">{{ film.name }}</a>
+      </li>
+      <li class="breadcrumb-item">
+        <a href="{% url 'films:film_update' film.id %}">Редактирование фильма</a>
+      </li>
+      <li class="breadcrumb-item">
+        <a href="{% url 'films:trailer_update' trailer.id %}">Трейлер</a>
+      </li>
+      <li class="breadcrumb-item active">Дорожка ({{ subtitle.language }})</li>
+    </ol>
+  </nav>
+{% endblock %}
+
+{% block content %}
+  <h1>Дорожка субтитров: {{ subtitle.label|default:subtitle.language }}</h1>
+
+  <form method="post">
+    {% csrf_token %}
+    {% bootstrap_form form %}
+
+    <hr>
+    <h3>Реплики</h3>
+    {{ replica_formset.management_form }}
+
+    {% if replica_formset.non_form_errors %}
+      <div class="alert alert-danger">
+        {{ replica_formset.non_form_errors }}
+      </div>
+    {% endif %}
+
+    {% for f in replica_formset %}
+      <div class="card mb-3">
+        <div class="card-body">
+          {% for hidden in f.hidden_fields %}{{ hidden }}{% endfor %}
+
+          <div class="row g-2 align-items-end">
+            <div class="col-6 col-md-2">
+              <label class="form-label small mb-1">Начало</label>
+              {{ f.time_start }}
+            </div>
+            <div class="col-6 col-md-2">
+              <label class="form-label small mb-1">Конец</label>
+              {{ f.time_end }}
+            </div>
+            <div class="col-md-3">
+              <label class="form-label small mb-1">Персонаж</label>
+              {{ f.character }}
+            </div>
+            <div class="col-6 col-md-2">
+              <label class="form-label small mb-1">Цвет</label>
+              {{ f.color }}
+            </div>
+            <div class="col-6 col-md-2">
+              <label class="form-label small mb-1">Шрифт</label>
+              {{ f.font }}
+            </div>
+            <div class="col-md-1">
+              <div class="form-check mb-2">
+                {{ f.DELETE }}
+                <label class="form-check-label small">Удал.</label>
+              </div>
+            </div>
+          </div>
+
+          <div class="mt-2">
+            <label class="form-label small mb-1">Текст реплики</label>
+            {{ f.text }}
+          </div>
+
+          {% if f.errors %}
+            <div class="text-danger small mt-2">
+              {{ f.errors }}
+            </div>
+          {% endif %}
+        </div>
+      </div>
+    {% endfor %}
+
+    <button type="submit" class="btn btn-primary">Сохранить дорожку</button>
+    <a href="{% url 'films:trailer_update' trailer.id %}"
+       class="btn btn-secondary">
+      Назад к трейлеру
+    </a>
+  </form>
+{% endblock %}

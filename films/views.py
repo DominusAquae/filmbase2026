@@ -1,16 +1,25 @@
-from dal import autocomplete
-from django.shortcuts import get_object_or_404, redirect, render
-from django.contrib.auth.decorators import user_passes_test
-from django.contrib import messages
-from django.http import HttpResponse
-from django.db.models import ProtectedError
+import re
+from urllib.parse import quote
 
+from dal import autocomplete
+from django.contrib import messages
+from django.contrib.auth.decorators import user_passes_test
+from django.db import transaction
+from django.db.models import ProtectedError
+from django.http import HttpResponse
+from django.shortcuts import get_object_or_404, redirect, render
+
+from .forms import (
+    CountryForm, GenreForm, FilmForm, PersonForm,
+    CharacterFormSet, TrailerFormSet,
+    TrailerForm, TrailerSubtitleForm,
+    TrailerSubtitleFormSetFactory, ReplicaFormSetFactory,
+)
+from .helpers import paginate
 from .models import (
     Country, Film, Genre, Person,
-    TrailerSubtitle,
+    Trailer, Character, TrailerSubtitle, Replica,
 )
-from .forms import CountryForm, GenreForm, FilmForm, PersonForm
-from .helpers import paginate
 
 def check_admin(user):
     return user.is_superuser
@@ -162,16 +171,68 @@ def film_create(request):
 @user_passes_test(check_admin)
 def film_update(request, id):
     film = get_object_or_404(Film, id=id)
-    if request.method == 'POST':
+
+    if request.method == "POST":
         form = FilmForm(request.POST, request.FILES, instance=film)
-        if form.is_valid():
-            form.save()
-            messages.success(request, 'Фильм изменён')
-            return redirect('films:film_detail', id=film.id)
+        form_valid = form.is_valid()
+
+        # Берём актёров из уже очищенной формы, если она валидна.
+        # Если форма невалидна — пробуем достать id из POST,
+        # чтобы не потерять уже выбранных в персонажах людей.
+        if form_valid:
+            allowed_people = form.cleaned_data.get("people") or Person.objects.none()
+        else:
+            people_ids = request.POST.getlist("people")
+            allowed_people = (
+                Person.objects.filter(pk__in=people_ids)
+                if people_ids else film.people.all()
+            )
+
+        char_formset = CharacterFormSet(
+            request.POST, request.FILES,
+            instance=film,
+            prefix="characters",
+            form_kwargs={"allowed_people": allowed_people},
+        )
+        trailer_formset = TrailerFormSet(
+            request.POST, request.FILES,
+            instance=film,
+            prefix="trailers",
+        )
+
+        char_valid = char_formset.is_valid()
+        trailer_valid = trailer_formset.is_valid()
+
+        if form_valid and char_valid and trailer_valid:
+            with transaction.atomic():
+                form.save()
+                char_formset.save()
+                trailer_formset.save()
+            messages.success(request, "Фильм изменён")
+            return redirect("films:film_detail", id=film.id)
+
     else:
         form = FilmForm(instance=film)
-    return render(request, 'films/film/update.html',
-                  {'form': form})
+        char_formset = CharacterFormSet(
+            instance=film,
+            prefix="characters",
+            form_kwargs={"allowed_people": film.people.all()},
+        )
+        trailer_formset = TrailerFormSet(
+            instance=film,
+            prefix="trailers",
+        )
+
+    return render(
+        request,
+        "films/film/update.html",
+        {
+            "form": form,
+            "char_formset": char_formset,
+            "trailer_formset": trailer_formset,
+            "film": film,
+        },
+    )
 
 
 @user_passes_test(check_admin)
@@ -295,3 +356,86 @@ def trailer_subtitle_file(request, subtitle_id):
     )
     response["Cache-Control"] = "no-cache"
     return response
+
+@user_passes_test(check_admin)
+def trailer_update(request, id):
+    trailer = get_object_or_404(
+        Trailer.objects.select_related("film"),
+        id=id,
+    )
+
+    if request.method == "POST":
+        form = TrailerForm(request.POST, request.FILES, instance=trailer)
+        subtitle_formset = TrailerSubtitleFormSetFactory(
+            request.POST,
+            instance=trailer,
+            prefix="subtitles",
+        )
+
+        if form.is_valid() and subtitle_formset.is_valid():
+            with transaction.atomic():
+                form.save()
+                subtitle_formset.save()
+            messages.success(request, "Трейлер изменён")
+            return redirect("films:trailer_update", id=trailer.id)
+    else:
+        form = TrailerForm(instance=trailer)
+        subtitle_formset = TrailerSubtitleFormSetFactory(
+            instance=trailer,
+            prefix="subtitles",
+        )
+    
+    return render(
+        request,
+        "films/trailer/update.html",
+        {
+            "form": form,
+            "subtitle_formset": subtitle_formset,
+            "trailer": trailer,
+            "film": trailer.film,          # <-- добавили
+        },
+    )
+
+
+@user_passes_test(check_admin)
+def subtitle_update(request, id):
+    subtitle = get_object_or_404(
+        TrailerSubtitle.objects.select_related("trailer__film"),
+        id=id,
+    )
+    film = subtitle.trailer.film
+
+    if request.method == "POST":
+        form = TrailerSubtitleForm(request.POST, instance=subtitle)
+        replica_formset = ReplicaFormSetFactory(
+            request.POST,
+            instance=subtitle,
+            prefix="replicas",
+            form_kwargs={"allowed_characters": film.characters.all()},
+        )
+
+        if form.is_valid() and replica_formset.is_valid():
+            with transaction.atomic():
+                form.save()
+                replica_formset.save()
+            messages.success(request, "Дорожка субтитров изменена")
+            return redirect("films:subtitle_update", id=subtitle.id)
+    else:
+        form = TrailerSubtitleForm(instance=subtitle)
+        replica_formset = ReplicaFormSetFactory(
+            instance=subtitle,
+            prefix="replicas",
+            form_kwargs={"allowed_characters": film.characters.all()},
+        )
+
+    return render(
+        request,
+        "films/subtitle/update.html",
+        {
+            "form": form,
+            "replica_formset": replica_formset,
+            "subtitle": subtitle,
+            "trailer": subtitle.trailer,
+            "film": film,
+        },
+    )
